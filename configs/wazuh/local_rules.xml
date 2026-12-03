@@ -1,0 +1,241 @@
+<!--
+  SOC home lab: custom Wazuh rules
+  Author: Abdul Malik Iddriss
+  Install: copy to /var/ossec/etc/rules/local_rules.xml on the Wazuh server,
+           then: sudo systemctl restart wazuh-manager
+
+  Rule IDs 100100-100199 (Wazuh keeps IDs below 100000 for its own rules).
+
+  Before writing each rule I checked the built-in ruleset (Wazuh v4.14.11),
+  so these fill GAPS instead of duplicating what Wazuh already does:
+    - SSH brute force ............ built-in 5763   (no custom rule needed)
+    - Windows logon failures ..... built-in 60204  (no custom rule needed)
+    - Failures then success ...... built-in 40112  (no custom rule needed)
+  Parent rule IDs, groups and field names below come from that ruleset.
+
+  Windows paths in eventchannel events contain doubled backslashes, so path
+  regexes use \\\\ between folders, the same style the built-in sysmon rules use.
+
+  STATUS: written and checked against the official ruleset; regexes tested with
+  pcre2grep. Live testing with wazuh-logtest and lab simulations: see
+  detections/*/test.md.
+-->
+
+<group name="local,soc_lab,">
+
+  <!-- ===================== D1: password spraying ======================= -->
+
+  <!-- Linux: one IP trying many NON-EXISTENT usernames.
+       5710 = "Failed password for invalid user X" / "Invalid user X";
+       the sshd decoder stores X in srcuser. -->
+  <rule id="100101" level="10" frequency="4" timeframe="300">
+    <if_matched_sid>5710</if_matched_sid>
+    <same_source_ip />
+    <different_srcuser />
+    <description>SSH password spraying / username enumeration: 4+ different non-existent usernames from $(srcip) in 5 minutes</description>
+    <mitre>
+      <id>T1110.003</id>
+    </mitre>
+    <group>authentication_failures,soc_lab_d1,</group>
+  </rule>
+
+  <!-- Linux: one IP failing against many REAL usernames.
+       5760 = "Failed password for X"; the decoder stores X in user. -->
+  <rule id="100102" level="10" frequency="4" timeframe="300">
+    <if_matched_sid>5760</if_matched_sid>
+    <same_source_ip />
+    <different_user />
+    <description>SSH password spraying: failed logins for 4+ different valid accounts from $(srcip) in 5 minutes</description>
+    <mitre>
+      <id>T1110.003</id>
+    </mitre>
+    <group>authentication_failures,soc_lab_d1,</group>
+  </rule>
+
+  <!-- Windows: one source IP, failed logons (4625, built-in 60122) for many
+       different account names. -->
+  <rule id="100103" level="10" frequency="4" timeframe="300">
+    <if_matched_sid>60122</if_matched_sid>
+    <same_field>win.eventdata.ipAddress</same_field>
+    <different_field>win.eventdata.targetUserName</different_field>
+    <description>Windows password spraying: logon failures for 4+ different accounts from $(win.eventdata.ipAddress) in 5 minutes</description>
+    <mitre>
+      <id>T1110.003</id>
+    </mitre>
+    <group>authentication_failures,soc_lab_d1,</group>
+  </rule>
+
+  <!-- ===================== D3: suspicious PowerShell ==================== -->
+
+  <!-- Encoded command started by ANY parent. Built-in rules only catch this
+       when the parent is PowerShell or WMI. PowerShell accepts any prefix of
+       -EncodedCommand (-e, -en, -enc ...) and also "/" instead of "-". We also
+       require a base64-looking argument, to skip "-e" used for other things. -->
+  <rule id="100120" level="10">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\(powershell|pwsh)\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)\s[-/](e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)\s+[A-Za-z0-9+/=]{16,}</field>
+    <description>PowerShell started with a base64-encoded command by $(win.eventdata.parentImage)</description>
+    <mitre>
+      <id>T1059.001</id>
+      <id>T1027</id>
+    </mitre>
+    <group>soc_lab_d3,</group>
+  </rule>
+
+  <!-- Script block (Event 4104) that downloads something, with no IEX.
+       Parent 91802 = built-in "PowerShell/Operational script block" group. -->
+  <rule id="100121" level="6">
+    <if_sid>91802</if_sid>
+    <field name="win.eventdata.scriptBlockText" type="pcre2">(?i)(Net\.WebClient|DownloadString|DownloadFile|DownloadData|Invoke-WebRequest|\biwr\b|Invoke-RestMethod|\birm\b|Start-BitsTransfer)</field>
+    <description>PowerShell script block downloads content from the network</description>
+    <mitre>
+      <id>T1059.001</id>
+      <id>T1105</id>
+    </mitre>
+    <group>soc_lab_d3,</group>
+  </rule>
+
+  <!-- Download + execute in memory ("download cradle"). Built-in 91837 fires
+       at level 4 on IEX alone; this child raises it when the same script
+       block also downloads. -->
+  <rule id="100122" level="12">
+    <if_sid>91837</if_sid>
+    <field name="win.eventdata.scriptBlockText" type="pcre2">(?is)(Net\.WebClient|DownloadString|DownloadData|Invoke-WebRequest|\biwr\b|Invoke-RestMethod|\birm\b)</field>
+    <description>PowerShell download cradle: script downloads and executes code in memory (IEX)</description>
+    <mitre>
+      <id>T1059.001</id>
+      <id>T1105</id>
+    </mitre>
+    <group>soc_lab_d3,</group>
+  </rule>
+
+  <!-- ===================== D4: persistence ============================== -->
+
+  <!-- Built-in 92300 matches any Run-key write but is level 0 (silent).
+       This child makes it visible. -->
+  <rule id="100130" level="8">
+    <if_sid>92300</if_sid>
+    <description>Registry Run key set: $(win.eventdata.targetObject) by $(win.eventdata.image)</description>
+    <mitre>
+      <id>T1547.001</id>
+    </mitre>
+    <group>soc_lab_d4,</group>
+  </rule>
+
+  <!-- File dropped in a USER's Startup folder. Built-in rules cover the
+       all-users folder under ProgramData only. -->
+  <rule id="100131" level="10">
+    <if_group>sysmon_event_11</if_group>
+    <field name="win.eventdata.targetFilename" type="pcre2">(?i)\\\\AppData\\\\Roaming\\\\Microsoft\\\\Windows\\\\Start Menu\\\\Programs\\\\Startup\\\\</field>
+    <description>File created in a user Startup folder: $(win.eventdata.targetFilename)</description>
+    <mitre>
+      <id>T1547.001</id>
+    </mitre>
+    <group>soc_lab_d4,</group>
+  </rule>
+
+  <!-- New service (7045, built-in 61138, level 5) whose binary is a script
+       host or lives somewhere services normally don't. -->
+  <rule id="100132" level="12">
+    <if_sid>61138</if_sid>
+    <field name="win.eventdata.imagePath" type="pcre2">(?i)(powershell|pwsh|cmd(\.exe)?\s+/c|mshta|rundll32|regsvr32|\\\\Users\\\\|\\\\Temp\\\\|\\\\AppData\\\\|\\\\ProgramData\\\\)</field>
+    <description>Suspicious service installed: $(win.eventdata.serviceName) -> $(win.eventdata.imagePath)</description>
+    <mitre>
+      <id>T1543.003</id>
+    </mitre>
+    <group>soc_lab_d4,</group>
+  </rule>
+
+  <!-- ===================== D5: network detections via Suricata ========== -->
+
+  <!-- Built-in 86601 = every Suricata alert at level 3. Raise scans. -->
+  <rule id="100150" level="8">
+    <if_sid>86601</if_sid>
+    <field name="alert.signature" type="pcre2">(?i)\bSCAN\b</field>
+    <description>Suricata: network scan detected from $(src_ip): $(alert.signature)</description>
+    <mitre>
+      <id>T1046</id>
+    </mitre>
+    <group>soc_lab_d5,</group>
+  </rule>
+
+  <!-- ===================== D6: privilege escalation ===================== -->
+
+  <!-- 4732 member added to a local group (built-in 60144, level 5).
+       Match the Administrators group by its SID S-1-5-32-544: the NAME is
+       translated on non-English Windows, the SID never changes. -->
+  <rule id="100140" level="12">
+    <if_sid>60144</if_sid>
+    <field name="win.eventdata.targetSid">^S-1-5-32-544$</field>
+    <description>Account $(win.eventdata.memberSid) added to local Administrators by $(win.eventdata.subjectUserName)</description>
+    <mitre>
+      <id>T1098</id>
+    </mitre>
+    <group>soc_lab_d6,</group>
+  </rule>
+
+  <!-- Linux: user added to sudo (built-in 2947 usermod / 2961 gpasswd, level 5). -->
+  <rule id="100141" level="10">
+    <if_sid>2947, 2961</if_sid>
+    <description>Linux user $(dstuser) added to the sudo group</description>
+    <mitre>
+      <id>T1098</id>
+      <id>T1548.003</id>
+    </mitre>
+    <group>soc_lab_d6,</group>
+  </rule>
+
+  <!-- Linux: sudoers file changed or added (FIM: 550 changed, 554 added).
+       Needs /etc/sudoers and /etc/sudoers.d monitored in real time (agent config). -->
+  <rule id="100142" level="12">
+    <if_sid>550, 554</if_sid>
+    <field name="file" type="pcre2">^/etc/sudoers</field>
+    <description>sudoers configuration changed: $(file)</description>
+    <mitre>
+      <id>T1548.003</id>
+    </mitre>
+    <group>soc_lab_d6,</group>
+  </rule>
+
+  <!-- ===================== D7: suspicious outbound ====================== -->
+
+  <!-- PowerShell connecting to a PUBLIC address. Built-in 92101 matches all
+       PowerShell TCP connections at level 0, so this is its child. -->
+  <rule id="100160" level="8">
+    <if_sid>92101</if_sid>
+    <field name="win.eventdata.destinationIp" type="pcre2" negate="yes">^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|127\.|169\.254\.|::1$|fe80:)</field>
+    <description>PowerShell connected to external address $(win.eventdata.destinationIp):$(win.eventdata.destinationPort)</description>
+    <mitre>
+      <id>T1071</id>
+      <id>T1059.001</id>
+    </mitre>
+    <group>soc_lab_d7,</group>
+  </rule>
+
+  <!-- Other "living off the land" binaries making outbound connections.
+       These rarely talk to the internet on a normal workstation. -->
+  <rule id="100161" level="10">
+    <if_group>sysmon_event3</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\(mshta|rundll32|regsvr32|certutil|bitsadmin|wscript|cscript|msbuild|installutil)\.exe$</field>
+    <field name="win.eventdata.destinationIp" type="pcre2" negate="yes">^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|127\.|169\.254\.|::1$|fe80:)</field>
+    <description>$(win.eventdata.image) made an outbound connection to $(win.eventdata.destinationIp):$(win.eventdata.destinationPort)</description>
+    <mitre>
+      <id>T1218</id>
+      <id>T1071</id>
+    </mitre>
+    <group>soc_lab_d7,</group>
+  </rule>
+
+  <!-- Any process to a port commonly used by attack tools and test C2. -->
+  <rule id="100162" level="8">
+    <if_group>sysmon_event3</if_group>
+    <field name="win.eventdata.destinationPort">^4444$|^1337$|^31337$|^6667$|^5555$</field>
+    <description>Connection to unusual port $(win.eventdata.destinationPort) by $(win.eventdata.image)</description>
+    <mitre>
+      <id>T1571</id>
+    </mitre>
+    <group>soc_lab_d7,</group>
+  </rule>
+
+</group>
