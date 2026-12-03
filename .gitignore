@@ -1,0 +1,36 @@
+# --- Secrets: never commit ---
+.env
+*.env
+*.key
+*.pem
+*.p12
+*.pfx
+client.keys
+wazuh-install-files.tar
+wazuh-passwords.txt
+
+# --- Packet captures: excluded by default ---
+# Captures can contain anything that crossed the wire.
+# Sanitised lab samples go in samples/ and are added deliberately.
+*.pcap
+*.pcapng
+!samples/**/*.pcap
+!samples/**/*.pcapng
+
+# --- VM images and large files ---
+*.ova
+*.vdi
+*.vmdk
+*.iso
+
+# --- Python ---
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+.vscode/
