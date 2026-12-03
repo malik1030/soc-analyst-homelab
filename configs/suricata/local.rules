@@ -1,0 +1,15 @@
+# SOC home lab: local Suricata rules
+# SIDs 1000000-1999999 are reserved for local use, so they never clash with ET Open.
+# Load by adding "local.rules" under rule-files: in /etc/suricata/suricata.yaml.
+
+# Many TCP SYNs from one source into the lab in a short time = likely port scan.
+#   flow:stateless + flags:S,12 -> bare SYN packets (ignore ECN bits 1 and 2)
+#   threshold type both         -> alert ONCE per 10 s window, and only after a source
+#                                  has sent 20 SYNs in it. (detection_filter would alert on
+#                                  every packet past 20: 76 alerts for one scan in testing.)
+# Limitation: Suricata can't count *distinct ports* in a signature, so a burst of
+# 20+ connections to ONE port (e.g. a busy web client) would also match.
+alert tcp any any -> $HOME_NET any (msg:"LOCAL SCAN possible TCP SYN port scan"; flow:stateless; flags:S,12; threshold:type both, track by_src, count 20, seconds 10; classtype:attempted-recon; metadata:mitre_technique_id T1046; sid:1000001; rev:2;)
+
+# Many new SSH connections from one source = brute-force tool (each guess is often a new connection).
+alert tcp any any -> $HOME_NET 22 (msg:"LOCAL BRUTEFORCE possible SSH password guessing - many new connections"; flow:to_server; flags:S,12; threshold:type both, track by_src, count 10, seconds 60; classtype:attempted-admin; metadata:mitre_technique_id T1110; sid:1000002; rev:2;)

@@ -8,19 +8,27 @@ Each item is ticked only after I've run it and saved real evidence: a screenshot
 - [x] Lab build guide, parts 1–3
 - [ ] Network and VMs built on my PC
 
-## Phase 2: Build and detect
+## Phase 2a: Rules and configs (done offline)
+- [x] Checked the built-in Wazuh ruleset (v4.14.11) for existing coverage
+- [x] Custom rules D1, D3, D4, D6, D7 written (16 rules, IDs 100101–100162)
+- [x] Suricata local rules for D5, tested against a synthetic pcap
+- [x] Regex tests with PCRE2 (58 cases) + Suricata tests (6)
+- [x] Agent configs (Windows: Sysmon + PowerShell; Linux: Suricata + real-time FIM on sudoers)
+- [x] Test plan for every detection
+
+## Phase 2b: Build and verify live
 - [ ] Wazuh server installed. Version recorded
 - [ ] Windows endpoint: Sysmon + PowerShell logging + agent
 - [ ] Linux endpoint: SSH + Suricata + agent
 - [ ] `clean-baseline` snapshots taken
-- [ ] D1 Failed logins: rule, simulation, evidence
-- [ ] D2 Brute force with eventual success
-- [ ] D3 Suspicious PowerShell
-- [ ] D4 Endpoint persistence baseline
-- [ ] D5 Suricata network alerts into Wazuh
-- [ ] D6 Privilege escalation
-- [ ] D7 Suspicious outbound connections
-- [ ] Each rule tested with `wazuh-logtest` and a live simulation
+- [ ] `wazuh-analysisd -t` passes with local_rules.xml loaded
+- [ ] D1 verified live
+- [ ] D2 verified live (built-in 5763 → 40112 sequence)
+- [ ] D3 verified live
+- [ ] D4 verified live
+- [ ] D5 verified live
+- [ ] D6 verified live
+- [ ] D7 verified live (including the Sysmon Event 3 coverage check)
 - [ ] False-positive notes for every rule
 
 ## Later

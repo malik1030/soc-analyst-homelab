@@ -60,7 +60,7 @@ flowchart LR
 
 | Running | Approx. RAM |
 |---|---|
-| Wazuh server | 4–6 GB |
+| Wazuh server | 6 GB (official recommendation 8 GB) |
 | Windows endpoint | 4 GB |
 | Linux endpoint | 2 GB |
 | Kali | 2 GB |

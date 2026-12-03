@@ -4,33 +4,37 @@ A small security operations centre I built at home on VirtualBox. Wazuh collects
 
 This is version 2 of my lab. [Version 1](https://github.com/malik1030/wazuh-soc-home-lab) was a single Kali host running Wazuh in Docker. It detected SSH brute force using Wazuh's built-in rules. Version 2 adds a Windows endpoint, network detection, and rules I wrote myself.
 
-> **Status: Phase 1, design and structure.** The architecture, IP plan and build guide are written. No detections have been built or tested yet. The table below is a plan, not a list of results. Each row is marked as done only once I have run it myself and saved the evidence.
+> **Status: Phase 2, rules written, lab not yet built.** All detection rules and agent configs are written and tested **offline**: the regexes with PCRE2, and the Suricata rules against a synthetic packet capture. None has been tested in the live lab yet. A detection is only marked *Verified* once I've run the simulation on my own VMs and saved the evidence.
 
 ## Lab at a glance
 
 | VM | OS | Role | IP | RAM |
 |---|---|---|---|---|
-| `wazuh-server` | Ubuntu Server 24.04 | Wazuh manager, indexer and dashboard (all-in-one) | 10.10.10.10 | 4–6 GB |
+| `wazuh-server` | Ubuntu Server 24.04 | Wazuh manager, indexer and dashboard (all-in-one) | 10.10.10.10 | 6 GB (8 recommended) |
 | `win-endpoint` | Windows 11 (evaluation) | Monitored workstation: Sysmon, PowerShell logging, Wazuh agent | 10.10.10.20 | 4 GB |
 | `linux-endpoint` | Ubuntu Server 24.04 | Monitored server: SSH, Suricata IDS, Wazuh agent | 10.10.10.30 | 2 GB |
 | `kali-attacker` | Kali Linux | Runs the controlled attack simulations | 10.10.10.50 | 2 GB |
 
 All four VMs sit on an isolated VirtualBox NAT Network (`soc-lab`, 10.10.10.0/24). See [docs/architecture.md](docs/architecture.md) for the diagrams and the reasoning behind each choice.
 
-## Detection plan
+## Detections
 
-| # | Detection | Data source | ATT&CK | Status |
+| # | Detection | Rules | ATT&CK | Status |
 |---|---|---|---|---|
-| D1 | Repeated failed logins (Windows and Linux) | Windows Security 4625, sshd auth logs | T1110 | Planned |
-| D2 | Brute force: many failures followed by a success | 4625 → 4624, sshd | T1110.001 | Planned |
-| D3 | Encoded or download-cradle PowerShell | Sysmon 1, PowerShell 4104 | T1059.001, T1027 | Planned |
-| D4 | Endpoint baseline: new services, Run keys, files in startup folders | Sysmon 1/11/13, Wazuh FIM | T1543.003, T1547.001 | Planned |
-| D5 | Network threats seen by Suricata (scans, known-bad signatures) | Suricata `eve.json` | T1046 | Planned |
-| D6 | Privilege escalation: user added to local Administrators, sudoers changed | Windows 4732, Linux auditd/FIM | T1098, T1548.003 | Planned |
-| D7 | Suspicious outbound connections from scripting engines or to unusual ports | Sysmon 3 and 22 | T1071, T1571 | Planned |
-| D8 | Investigation and report for each alert | All of the above | n/a | Planned, see [incident-response-casebook](https://github.com/malik1030/incident-response-casebook) |
+| [D1](detections/D1-password-spraying/) | Password spraying (Linux SSH + Windows) | custom 100101–100103 | T1110.003 | Written · offline-tested |
+| [D2](detections/D2-brute-force-success/) | Brute force, then a successful login | built-in 5763, 60204, **40112** | T1110.001, T1078 | Built-in, to verify live |
+| [D3](detections/D3-suspicious-powershell/) | Encoded PowerShell, download cradles | custom 100120–100122 | T1059.001, T1027, T1105 | Written · offline-tested |
+| [D4](detections/D4-persistence/) | Run keys, user Startup folder, suspicious services | custom 100130–100132 | T1547.001, T1543.003 | Written · offline-tested |
+| [D5](detections/D5-network-scan/) | Port scan and SSH connection flood (Suricata) | Suricata 1000001–2 → 100150 | T1046, T1110 | Written · offline-tested with pcap |
+| [D6](detections/D6-privilege-escalation/) | Added to Administrators / sudo, sudoers changed | custom 100140–100142 | T1098, T1548.003 | Written · offline-tested |
+| [D7](detections/D7-suspicious-outbound/) | PowerShell / LOLBins to the internet, attack-tool ports | custom 100160–100162 | T1071, T1218, T1571 | Written · offline-tested |
+| D8 | Investigation and report for each alert | n/a | n/a | Phase 4, see [incident-response-casebook](https://github.com/malik1030/incident-response-casebook) |
 
-Every detection will have its own folder under [`detections/`](detections/) containing the rule, what it catches, what it misses, how I tested it, and the real alert it produced.
+**Offline-tested** means `pytest tests/` passes: 58 regex cases run through `pcre2grep` (the engine Wazuh uses), plus 6 Suricata tests on a generated pcap. **Verified** means it fired in the live lab, with evidence saved. No detection is Verified yet.
+
+**What I learned before writing a single rule:** I read Wazuh's built-in ruleset (v4.14.11) first. It already covers SSH brute force (5763) and "failures followed by a success" (40112), so I didn't write my own versions of those. The custom rules go where the built-ins are silent (level 0) or missing, and each detection's README says which.
+
+Each detection folder has a README (what it catches, why, false positives, what it misses) and a `test.md` (safe simulation steps and the evidence to collect). All custom rules are in [configs/wazuh/local_rules.xml](configs/wazuh/local_rules.xml).
 
 ## Tools and why I use them
 
@@ -49,7 +53,8 @@ Every detection will have its own folder under [`detections/`](detections/) cont
 ```
 docs/            architecture, lab build guide, publishing checklist
 configs/         Wazuh, Sysmon and Suricata configuration I changed (sanitised)
-detections/      one folder per detection: rule, test, evidence
+detections/      one folder per detection: explanation, test plan, evidence
+tests/           offline tests: rule regexes (PCRE2) and Suricata rules (synthetic pcap)
 simulations/     how each attack was simulated, and the safety rules I follow
 investigations/  short triage notes; full write-ups live in the casebook repo
 scripts/         Python helpers
